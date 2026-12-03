@@ -51,7 +51,7 @@ def register_tools(mcp: FastMCP) -> None:
         )
         if not user or not APIKeyManager.verify_password(password, user["pass_hash"]):
             raise ValueError("Invalid email or password")
-        api_key = await app.auth.api_manager.create_api_key(user["id"], key_name)
+        api_key = await app.keys.create_api_key(user["id"], key_name)
         return {"api_key": api_key, "key_name": key_name, "email": email}
 
     @mcp.tool(description="Список API-ключей текущего пользователя (имя, префикс, статус), без хэшей.")
@@ -60,8 +60,8 @@ def register_tools(mcp: FastMCP) -> None:
         ctx: Context[ServerSession, AppContext],
     ) -> list[dict[str, Any]]:
         app = ctx.request_context.lifespan_context
-        user = await app.auth.authenticate(api_key)
-        rows = await app.auth.api_manager.list_user_keys(user["id"])
+        user = await app.keys.authenticate(api_key)
+        rows = await app.keys.list_user_keys(user["id"])
         return [
             {
                 "key_name": row["key_name"],
@@ -80,8 +80,8 @@ def register_tools(mcp: FastMCP) -> None:
         ctx: Context[ServerSession, AppContext],
     ) -> dict[str, Any]:
         app = ctx.request_context.lifespan_context
-        user = await app.auth.authenticate(api_key)
-        await app.auth.api_manager.revoke_api_key(user["id"], key_name)
+        user = await app.keys.authenticate(api_key)
+        await app.keys.revoke_api_key(user["id"], key_name)
         return {"revoked": key_name, "email": user["email"]}
 
     @mcp.tool(description="Список имён проектов текущего пользователя (без числовых id).")
@@ -274,7 +274,7 @@ def register_tools(mcp: FastMCP) -> None:
         ctx: Context[ServerSession, AppContext],
     ) -> dict[str, Any]:
         app = ctx.request_context.lifespan_context
-        user = await app.auth.authenticate(api_key)
+        user = await app.keys.authenticate(api_key)
         try:
             await app.db.fetch_one(
                 'INSERT INTO "Project" (fk_user_id, name) VALUES ($1, $2) RETURNING project_id',
@@ -304,7 +304,7 @@ def register_tools(mcp: FastMCP) -> None:
         max_reject: float = 0.15,
     ) -> dict[str, Any]:
         app = ctx.request_context.lifespan_context
-        user = await app.auth.authenticate(api_key)
+        user = await app.keys.authenticate(api_key)
         project = await app.db.fetch_one(
             'SELECT project_id FROM "Project" WHERE fk_user_id = $1 AND TRIM(name) = $2',
             user["id"], project_name.strip(),
@@ -347,7 +347,7 @@ def register_tools(mcp: FastMCP) -> None:
         y: float | None = None,
     ) -> dict[str, Any]:
         app = ctx.request_context.lifespan_context
-        user = await app.auth.authenticate(api_key)
+        user = await app.keys.authenticate(api_key)
         pipeline_id = await _require_pipeline(
             app.db, user["id"], project_name, pipeline_name
         )
@@ -405,7 +405,7 @@ def register_tools(mcp: FastMCP) -> None:
         to_port: str = "in",
     ) -> dict[str, Any]:
         app = ctx.request_context.lifespan_context
-        user = await app.auth.authenticate(api_key)
+        user = await app.keys.authenticate(api_key)
         pipeline_id = await _require_pipeline(
             app.db, user["id"], project_name, pipeline_name
         )

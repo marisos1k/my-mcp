@@ -4,6 +4,10 @@ import secrets
 from db_folder.db_connection import ConnectionDB
 
 
+class InvalidApiKeyError(ValueError):
+    """Неверный или отозванный API-ключ."""
+
+
 class APIKeyManager:
 
     def __init__(self, db_conn: ConnectionDB):
@@ -56,7 +60,6 @@ class APIKeyManager:
         """Поддерживает BrAIniac (scrypt s:…) и legacy (pbkdf2_sha256$…)."""
         if stored_hash.startswith('s:'):
             return APIKeyManager._verify_scrypt_password(password, stored_hash)
-        # Legacy pbkdf2_sha256$salt$digest format (test DB)
         try:
             algo, salt, digest = stored_hash.split('$', 2)
         except ValueError:
@@ -91,6 +94,12 @@ class APIKeyManager:
                     'key_name': candidate['key_name'],
                 }
         return None
+
+    async def authenticate(self, api_key: str) -> dict:
+        user = await self.get_user_by_api_key(api_key)
+        if not user:
+            raise InvalidApiKeyError("Invalid API key")
+        return user
 
     async def create_api_key(self, user_id: int, key_name: str) -> str:
         raw_key, key_hash, salt, prefix = self.generate_api_key()

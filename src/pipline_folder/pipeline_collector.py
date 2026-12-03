@@ -4,7 +4,6 @@ from typing import Any, Dict, Optional
 
 from api_folder.api_module import APIKeyManager
 from db_folder.db_connection import ConnectionDB
-from pipline_folder.auth_middleware import AuthMiddleware
 from pipline_folder.graph_export import (
     normalize_node,
     pipeline_spec_from_graph,
@@ -80,14 +79,14 @@ def blocks_ordered_with_slots(nodes: list[dict[str, Any]]) -> list[dict[str, Any
 
 class PipelineCollector:
     def __init__(
-        self, db_conn: ConnectionDB, auth_middleware: AuthMiddleware, api_key: str
+        self, db_conn: ConnectionDB, api_manager: APIKeyManager, api_key: str
     ):
         self.db_conn = db_conn
-        self.auth_middleware = auth_middleware
+        self.api_manager = api_manager
         self.api_key = api_key
 
     async def _authenticate(self) -> dict:
-        return await self.auth_middleware.authenticate(self.api_key)
+        return await self.api_manager.authenticate(self.api_key)
 
     async def get_pipelines(self, project_name: str | None = None):
         user = await self._authenticate()
