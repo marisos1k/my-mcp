@@ -11,7 +11,6 @@ from pipline_folder.graph_export import (
 from pipline_folder.graph_executor import (
     build_execution_plan,
     connections_with_ports,
-    execution_sequence_walk,
 )
 from pipline_folder.graph_slots import step_slots_by_node_id
 

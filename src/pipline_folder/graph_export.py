@@ -8,7 +8,6 @@ from json_utils import json_safe
 from pipline_folder.graph_executor import (
     build_execution_plan,
     connections_with_ports,
-    execution_sequence_walk,
 )
 from pipline_folder.graph_slots import step_slots_by_node_id
 from pipline_folder.pipeline_interface import subpipeline_ui_schema
@@ -101,7 +100,6 @@ def pipeline_spec_from_graph(
         },
         "blocks": blocks,
         "connections": connections_with_ports(node_list, links),
-        "execution_sequence": execution_sequence_walk(node_list, links),
         "execution_plan": build_execution_plan(node_list, links),
         "nested_pipelines": public_nested,
     }

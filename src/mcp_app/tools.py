@@ -11,8 +11,7 @@ from db_folder.db_connection import ConnectionDB
 from mcp_app.bundled_skills import list_skill_names, load_skill_body
 from mcp_app.context import AppContext
 from mcp_app.views import public_pipeline_row, public_structure
-from pipline_folder.graph_executor import find_path
-from pipline_folder.pipeline_collector import execution_sequence_walk
+from pipline_folder.graph_executor import build_execution_plan, find_path
 from pipline_folder.port_schema import loop_limit_status
 
 
@@ -212,7 +211,7 @@ def register_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         description=(
-            "Порядок выполнения узлов: step_slot, tool, node_config (согласован с export_for_llm)."
+            "План выполнения узлов с переходами next и ветвлениями branches (как в export_for_llm)."
         )
     )
     async def get_pipeline_flow(
@@ -230,7 +229,7 @@ def register_tools(mcp: FastMCP) -> None:
         return {
             "project_name": structure["pipeline"]["project_name"],
             "pipeline": structure["pipeline"]["name"],
-            "execution_sequence": execution_sequence_walk(
+            "execution_plan": build_execution_plan(
                 structure["nodes"], structure["links"]
             ),
         }

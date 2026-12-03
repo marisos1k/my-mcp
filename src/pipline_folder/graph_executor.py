@@ -30,43 +30,6 @@ def connections_with_ports(
     return out
 
 
-def execution_sequence_walk(
-    nodes: list[dict[str, Any]], links: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """Порядок обхода от стартового узла по рёбрам"""
-    if not nodes:
-        return []
-    slot = step_slots_by_node_id(nodes)
-    nodes_dict = {node["id"]: node for node in nodes}
-    to_nodes = {link["to_node"] for link in links}
-    start_node = next((node for node in nodes if node["id"] not in to_nodes), None)
-    if not start_node:
-        start_node = sorted(nodes, key=lambda n: n["id"])[0]
-
-    out: list[dict[str, Any]] = []
-    visited: set[int] = set()
-    current_id: int | None = start_node["id"]
-    while current_id is not None and current_id not in visited:
-        visited.add(current_id)
-        node = nodes_dict[current_id]
-        schema = resolve_port_schema(node.get("tool_config"), node.get("type_name"))
-        out.append(
-            {
-                "step_slot": slot[current_id],
-                "step": node.get("type_name"),
-                "tool": node.get("tool_name"),
-                "description": node.get("type_description"),
-                "react_component": schema.get("react_component"),
-                "node_config": node.get("node_config") or {},
-            }
-        )
-        next_link = next(
-            (link for link in links if link["from_node"] == current_id), None
-        )
-        current_id = next_link["to_node"] if next_link else None
-    return out
-
-
 def build_execution_plan(
     nodes: list[dict[str, Any]], links: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
