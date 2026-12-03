@@ -127,7 +127,7 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         description=(
             "Структура пайплайна (export_version=2): blocks с node_config/ports, "
-            "connections с from_port/to_port, nested_pipeline refs."
+            "links с from_port/to_port, nested_pipeline refs."
         )
     )
     async def get_pipeline_structure(
@@ -190,7 +190,7 @@ def register_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         description=(
-            "Экспорт пайплайна для LLM: blocks с node_config/ports, connections с портами, "
+            "Экспорт пайплайна для LLM: blocks с node_config/ports, "
             "execution_plan, nested_pipelines (export_version=2)."
         )
     )

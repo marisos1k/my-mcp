@@ -5,10 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from json_utils import json_safe
-from pipline_folder.graph_executor import (
-    build_execution_plan,
-    connections_with_ports,
-)
+from pipline_folder.graph_executor import build_execution_plan
 from pipline_folder.graph_slots import step_slots_by_node_id
 from pipline_folder.pipeline_interface import subpipeline_ui_schema
 from pipline_folder.port_schema import resolve_port_schema
@@ -79,7 +76,6 @@ def pipeline_spec_from_graph(
                     )
         enriched.append(row)
 
-    node_list = [dict(n) for n in enriched]
     blocks = [block_export_view(n) for n in enriched]
 
     public_nested = {
@@ -99,7 +95,6 @@ def pipeline_spec_from_graph(
             "score": json_safe(pipeline.get("score")),
         },
         "blocks": blocks,
-        "connections": connections_with_ports(node_list, links),
-        "execution_plan": build_execution_plan(node_list, links),
+        "execution_plan": build_execution_plan(enriched, links),
         "nested_pipelines": public_nested,
     }
