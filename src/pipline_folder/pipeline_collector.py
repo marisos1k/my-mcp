@@ -36,12 +36,12 @@ _NODE_COLS = """
     n.fk_type_id                       AS type_id,
     n.fk_sub_pipeline                  AS nested_pipeline_id,
     n.top_k,
-    n.output_json                      AS node_config,
+    n.output_json::text                AS node_config,
     n.ui_json->>'label'                AS report,
     TRIM(np.name)                      AS nested_pipeline_name,
     TRIM(nt.name)                      AS type_name,
     TRIM(nt.desc)                      AS type_description,
-    nt.config_json                     AS tool_config,
+    nt.config_json::text               AS tool_config,
     TRIM(t.name)                       AS tool_name
 """
 
@@ -181,9 +181,32 @@ class PipelineCollector:
     async def _fetch_graph(
         self, user_id: int, pipeline_id: int
     ) -> dict[str, Any] | None:
-        pipeline = await self.db_conn.fetch_one(
+        graph = await self.db_conn.fetch_one(
             f"""
-            SELECT {_PIPELINE_COLS}
+            SELECT {_PIPELINE_COLS},
+                (
+                    SELECT COALESCE(json_agg(nodes ORDER BY nodes.id), '[]'::json)
+                    FROM (
+                        SELECT {_NODE_COLS}
+                        FROM "Node" n
+                        {_NODE_JOINS}
+                        WHERE n.fk_pipeline_id = $1
+                    ) nodes
+                ) AS nodes,
+                (
+                    SELECT COALESCE(json_agg(links), '[]'::json)
+                    FROM (
+                        SELECT
+                            e.edge_id AS id,
+                            e.fk_from_node AS from_node,
+                            e.fk_to_node AS to_node,
+                            e.source_handle,
+                            e.target_handle
+                        FROM "Edge" e
+                        JOIN "Node" n ON n.node_id = e.fk_from_node
+                        WHERE n.fk_pipeline_id = $1
+                    ) links
+                ) AS links
             FROM "Pipeline" p
             JOIN "Project" pr ON pr.project_id = p.fk_project_id
             WHERE p.pipeline_id = $1 AND pr.fk_user_id = $2
@@ -191,42 +214,17 @@ class PipelineCollector:
             pipeline_id,
             user_id,
         )
-        if not pipeline:
+        if not graph:
             return None
 
-        nodes = await self.db_conn.fetch(
-            f"""
-            SELECT {_NODE_COLS}
-            FROM "Node" n
-            {_NODE_JOINS}
-            WHERE n.fk_pipeline_id = $1
-            ORDER BY n.node_id
-            """,
-            pipeline_id,
-        )
-
-        links = await self.db_conn.fetch(
-            """
-            SELECT
-                e.edge_id        AS id,
-                e.fk_from_node   AS from_node,
-                e.fk_to_node     AS to_node,
-                e.source_handle,
-                e.target_handle
-            FROM "Edge" e
-            JOIN "Node" n ON n.node_id = e.fk_from_node
-            WHERE n.fk_pipeline_id = $1
-            """,
-            pipeline_id,
-        )
-
-        node_list = [dict(n) for n in nodes]
+        pipeline = dict(graph)
+        node_list = json.loads(pipeline.pop("nodes"))
+        link_list = json.loads(pipeline.pop("links"))
         for node in node_list:
             node["node_config"] = parse_json_object(node.get("node_config"))
             node["tool_config"] = parse_json_object(node.get("tool_config"))
-        link_list = [dict(l) for l in links]
         return {
-            "pipeline": dict(pipeline),
+            "pipeline": pipeline,
             "nodes": node_list,
             "links": link_list,
             "statistics": {
