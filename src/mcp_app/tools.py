@@ -162,7 +162,7 @@ def register_tools(mcp: FastMCP) -> None:
         app = ctx.request_context.lifespan_context
         collector = app.collector(api_key)
         structure = await collector.load_structure_by_project_and_pipeline(
-            project_name, pipeline_name
+            project_name, pipeline_name, include_nested=True
         )
         if not structure:
             raise ValueError("Pipeline not found or access denied")
@@ -203,7 +203,7 @@ def register_tools(mcp: FastMCP) -> None:
         app = ctx.request_context.lifespan_context
         collector = app.collector(api_key)
         structure = await collector.load_structure_by_project_and_pipeline(
-            project_name, pipeline_name
+            project_name, pipeline_name, include_nested=True
         )
         if not structure:
             raise ValueError("Pipeline not found or access denied")

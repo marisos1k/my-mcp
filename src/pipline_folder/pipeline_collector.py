@@ -177,11 +177,25 @@ class PipelineCollector:
         )
         return [int(r["id"]) for r in rows]
 
-    async def _fetch_graph(
-        self, user_id: int, pipeline_id: int
-    ) -> dict[str, Any] | None:
-        graph = await self.db_conn.fetch_one(
+    async def _fetch_graphs(
+        self, user_id: int, pipeline_ids: list[int], *, include_nested: bool
+    ) -> dict[int, dict[str, Any]]:
+        rows = await self.db_conn.fetch(
             f"""
+            WITH RECURSIVE reachable(id) AS (
+                SELECT p.pipeline_id
+                FROM "Pipeline" p
+                JOIN "Project" pr ON pr.project_id = p.fk_project_id
+                WHERE p.pipeline_id = ANY($1::int[]) AND pr.fk_user_id = $2
+                -- UNION deduplicates pipeline IDs across all recursion levels.
+                UNION
+                SELECT child.pipeline_id
+                FROM reachable r
+                JOIN "Node" n ON n.fk_pipeline_id = r.id
+                JOIN "Pipeline" child ON child.pipeline_id = n.fk_sub_pipeline
+                JOIN "Project" owner ON owner.project_id = child.fk_project_id
+                WHERE $3::boolean AND owner.fk_user_id = $2
+            )
             SELECT {_PIPELINE_COLS},
                 (
                     SELECT COALESCE(json_agg(nodes ORDER BY nodes.id), '[]'::json)
@@ -189,7 +203,7 @@ class PipelineCollector:
                         SELECT {_NODE_COLS}
                         FROM "Node" n
                         {_NODE_JOINS}
-                        WHERE n.fk_pipeline_id = $1
+                        WHERE n.fk_pipeline_id = p.pipeline_id
                     ) nodes
                 ) AS nodes,
                 (
@@ -203,19 +217,21 @@ class PipelineCollector:
                             e.target_handle
                         FROM "Edge" e
                         JOIN "Node" n ON n.node_id = e.fk_from_node
-                        WHERE n.fk_pipeline_id = $1
+                        WHERE n.fk_pipeline_id = p.pipeline_id
                     ) links
                 ) AS links
-            FROM "Pipeline" p
+            FROM reachable r
+            JOIN "Pipeline" p ON p.pipeline_id = r.id
             JOIN "Project" pr ON pr.project_id = p.fk_project_id
-            WHERE p.pipeline_id = $1 AND pr.fk_user_id = $2
             """,
-            pipeline_id,
+            pipeline_ids,
             user_id,
+            include_nested,
         )
-        if not graph:
-            return None
+        return {row["id"]: self._decode_graph(row) for row in rows}
 
+    @staticmethod
+    def _decode_graph(graph) -> dict[str, Any]:
         pipeline = dict(graph)
         node_list = json.loads(pipeline.pop("nodes"))
         link_list = json.loads(pipeline.pop("links"))
@@ -232,49 +248,44 @@ class PipelineCollector:
             },
         }
 
-    async def _gather_nested_pipeline_specs(
+    def _gather_nested_pipeline_specs(
         self,
-        user_id: int,
+        graphs: dict[int, dict[str, Any]],
         nodes: list[dict[str, Any]],
-        *,
-        seen_ids: set[int] | None = None,
+        ancestors: set[int],
     ) -> dict[str, dict[str, Any]]:
-        seen = seen_ids or set()
-        specs: dict[str, dict[str, Any]] = {}
-
-        for n in nodes:
-            nested_id = n.get("nested_pipeline_id")
-            if not nested_id:
+        specs = {}
+        expanded_ids = set()
+        for node in nodes:
+            nid = node.get("nested_pipeline_id")
+            if nid not in graphs or nid in ancestors or nid in expanded_ids:
                 continue
-            nid = int(nested_id)
-            if nid in seen:
-                continue
-            seen.add(nid)
-
-            nested = await self._fetch_graph(user_id, nid)
-            if not nested:
-                continue
-
+            expanded_ids.add(nid)
+            nested = graphs[nid]
             name = nested["pipeline"]["name"]
-            nn = nested["nodes"]
-            nl = [dict(x) for x in nested["links"]]
-            inner = await self._gather_nested_pipeline_specs(user_id, nn, seen_ids=seen)
-            spec = pipeline_spec_from_graph(
-                nested["pipeline"], nn, nl, nested_specs=inner
+            inner = self._gather_nested_pipeline_specs(
+                graphs, nested["nodes"], ancestors | {nid}
             )
-            spec["_raw_nodes"] = nn
-            spec["_raw_links"] = nl
+            spec = pipeline_spec_from_graph(
+                nested["pipeline"], nested["nodes"], nested["links"], nested_specs=inner
+            )
+            spec["_raw_nodes"] = nested["nodes"]
+            spec["_raw_links"] = nested["links"]
             specs[name] = spec
             specs.update(inner)
-
         return specs
 
     async def _structure_for_user_pipeline(
-        self, user: dict[str, Any], pipeline_id: int
+        self, user: dict[str, Any], pipeline_id: int, *, include_nested: bool = False
     ) -> dict[str, Any] | None:
-        body = await self._fetch_graph(user["id"], pipeline_id)
-        if not body:
+        graphs = await self._fetch_graphs(
+            user["id"], [pipeline_id], include_nested=include_nested
+        )
+        body = graphs.pop(pipeline_id, None)
+        if body is None:
             return None
+        if include_nested:
+            body["_nested_graphs"] = graphs
         return {"user": dict(user), **body}
 
     async def get_structure_of_pipeline(self, pipeline_id: int) -> dict[str, Any] | None:
@@ -282,7 +293,7 @@ class PipelineCollector:
         return await self._structure_for_user_pipeline(user, pipeline_id)
 
     async def load_structure_by_project_and_pipeline(
-        self, project_name: str, pipeline_name: str
+        self, project_name: str, pipeline_name: str, *, include_nested: bool = False
     ) -> dict[str, Any] | None:
         user = await self._authenticate()
         pr_name = project_name.strip()
@@ -298,14 +309,22 @@ class PipelineCollector:
                 "Найдено несколько пайплайнов с этой парой project_name и pipeline_name; "
                 "нужна уникальность в базе."
             )
-        return await self._structure_for_user_pipeline(user, ids[0])
+        return await self._structure_for_user_pipeline(user, ids[0], include_nested=include_nested)
 
     async def export_structure_to_llm(self, structure: dict[str, Any]) -> dict[str, Any]:
         user = structure.get("user") or {}
         user_id = int(user["id"])
         nodes = structure["nodes"]
         links = [dict(l) for l in structure["links"]]
-        nested_specs = await self._gather_nested_pipeline_specs(user_id, nodes)
+        graphs = structure.get("_nested_graphs")
+        if graphs is None:
+            child_ids = {n["nested_pipeline_id"] for n in nodes if n.get("nested_pipeline_id")}
+            graphs = {}
+            if child_ids:
+                graphs = await self._fetch_graphs(user_id, list(child_ids), include_nested=True)
+        nested_specs = self._gather_nested_pipeline_specs(
+            graphs, nodes, {structure["pipeline"]["id"]}
+        )
         return pipeline_spec_from_graph(
             structure["pipeline"],
             nodes,
@@ -316,7 +335,8 @@ class PipelineCollector:
     async def export_pipeline_to_llm(
         self, pipeline_id: int
     ) -> Optional[Dict[str, Any]]:
-        structure = await self.get_structure_of_pipeline(pipeline_id)
+        user = await self._authenticate()
+        structure = await self._structure_for_user_pipeline(user, pipeline_id, include_nested=True)
         if not structure:
             return None
         return await self.export_structure_to_llm(structure)
