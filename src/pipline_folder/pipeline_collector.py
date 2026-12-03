@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Optional
 
 from api_folder.api_module import APIKeyManager
 from db_folder.db_connection import ConnectionDB
 from pipline_folder.graph_export import (
-    normalize_node,
     pipeline_spec_from_graph,
 )
 from pipline_folder.graph_executor import (
@@ -50,6 +50,19 @@ _NODE_JOINS = """
     JOIN      "NodeType"  nt ON nt.type_id     = n.fk_type_id
     JOIN      "Tool"       t ON t.tool_id      = nt.fk_tool_id
 """
+
+
+def parse_json_object(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value.strip())
+        except json.JSONDecodeError:
+            return {}
+        if isinstance(parsed, dict):
+            return parsed
+    return {}
 
 
 def connections_with_step_slots(
@@ -208,6 +221,9 @@ class PipelineCollector:
         )
 
         node_list = [dict(n) for n in nodes]
+        for node in node_list:
+            node["node_config"] = parse_json_object(node.get("node_config"))
+            node["tool_config"] = parse_json_object(node.get("tool_config"))
         link_list = [dict(l) for l in links]
         return {
             "pipeline": dict(pipeline),
@@ -243,7 +259,7 @@ class PipelineCollector:
                 continue
 
             name = nested["pipeline"]["name"]
-            nn = [normalize_node(dict(x)) for x in nested["nodes"]]
+            nn = nested["nodes"]
             nl = [dict(x) for x in nested["links"]]
             inner = await self._gather_nested_pipeline_specs(user_id, nn, seen_ids=seen)
             spec = pipeline_spec_from_graph(
@@ -290,7 +306,7 @@ class PipelineCollector:
     async def export_structure_to_llm(self, structure: dict[str, Any]) -> dict[str, Any]:
         user = structure.get("user") or {}
         user_id = int(user["id"])
-        nodes = [normalize_node(dict(n)) for n in structure["nodes"]]
+        nodes = structure["nodes"]
         links = [dict(l) for l in structure["links"]]
         nested_specs = await self._gather_nested_pipeline_specs(user_id, nodes)
         return pipeline_spec_from_graph(
@@ -299,14 +315,6 @@ class PipelineCollector:
             links,
             nested_specs=nested_specs,
         )
-
-    def pipeline_to_llm_json(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Синхронный экспорт без nested (legacy). Используйте export_structure_to_llm."""
-        if not data:
-            return {}
-        nodes = [normalize_node(dict(n)) for n in data["nodes"]]
-        links = [dict(l) for l in data["links"]]
-        return pipeline_spec_from_graph(data["pipeline"], nodes, links)
 
     async def export_pipeline_to_llm(
         self, pipeline_id: int

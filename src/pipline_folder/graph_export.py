@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from json_utils import json_safe
@@ -14,30 +13,6 @@ from pipline_folder.graph_executor import (
 from pipline_folder.graph_slots import step_slots_by_node_id
 from pipline_folder.pipeline_interface import subpipeline_ui_schema
 from pipline_folder.port_schema import resolve_port_schema
-
-
-def parse_json_object(value: Any) -> dict[str, Any]:
-    if value is None:
-        return {}
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return {}
-        try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
-    return {}
-
-
-def normalize_node(row: dict[str, Any]) -> dict[str, Any]:
-    nd = dict(row)
-    nd["node_config"] = parse_json_object(nd.get("node_config"))
-    nd["tool_config"] = parse_json_object(nd.get("tool_config"))
-    return nd
 
 
 def block_export_view(node: dict[str, Any]) -> dict[str, Any]:
@@ -81,17 +56,17 @@ def pipeline_spec_from_graph(
     nested_specs: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     slot = step_slots_by_node_id(nodes)
-    norm_nodes: list[dict[str, Any]] = []
+    ordered_nodes: list[dict[str, Any]] = []
     for n in sorted(nodes, key=lambda x: x["id"]):
-        nd = normalize_node(n)
+        nd = dict(n)
         nd["step_slot"] = slot[nd["id"]]
         nested_name = nd.get("nested_pipeline_name")
         if nested_name and nested_specs and nested_name in nested_specs:
             nd["_nested_export"] = nested_specs[nested_name]
-        norm_nodes.append(nd)
+        ordered_nodes.append(nd)
 
     enriched: list[dict[str, Any]] = []
-    for nd in norm_nodes:
+    for nd in ordered_nodes:
         row = dict(nd)
         if row.get("type_name") == "subpipeline" and row.get("nested_pipeline_id"):
             nested_name = row.get("nested_pipeline_name")
